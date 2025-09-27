@@ -7,7 +7,6 @@
 
 DataStore data_store;
 unsigned char master_key[32] = {0};
-int authenticated = 0;
 
 void setupConsole() {
     SetConsoleOutputCP(CP_UTF8);
@@ -27,9 +26,9 @@ void safeInput(char* buffer, int size) {
     }
 }
 
-// Простая проверка файла данных
-int dataFileExists() {
-    FILE* file = fopen("data/vault.dat", "rb");
+// Простая функция для проверки файла
+int fileExists(const char* filename) {
+    FILE* file = fopen(filename, "rb");
     if (file) {
         fclose(file);
         return 1;
@@ -37,56 +36,50 @@ int dataFileExists() {
     return 0;
 }
 
-// Установка мастер-пароля
-int setupMasterPassword() {
+// Установка пароля и создание файла
+void setupPassword() {
     char password[100];
-    char confirm[100];
     
     printf("=== Установка мастер-пароля ===\n");
     printf("Введите новый мастер-пароль: ");
     safeInput(password, sizeof(password));
     
-    printf("Подтвердите мастер-пароль: ");
-    safeInput(confirm, sizeof(confirm));
-    
-    if (strcmp(password, confirm) != 0) {
-        printf("Ошибка: пароли не совпадают!\n");
-        return 0;
-    }
-    
     if (strlen(password) < 1) {
-        printf("Ошибка: пароль не может быть пустым!\n");
-        return 0;
+        printf("Пароль не может быть пустым!\n");
+        return;
     }
     
-    // Генерируем ключ из пароля
+    // Генерируем ключ
     generateKey(password, master_key);
-    authenticated = 1;
+    printf("Ключ сгенерирован\n");
     
-    // Создаем и сохраняем пустую базу данных
+    // Создаем пустую базу
     initDataStore(&data_store);
+    
+    // Сохраняем
     if (saveAppData("data/vault.dat", &data_store, master_key)) {
-        printf("✓ Мастер-пароль успешно установлен!\n");
-        return 1;
+        printf("✓ Файл данных создан\n");
     } else {
-        printf("✗ Ошибка сохранения данных!\n");
-        return 0;
+        printf("✗ Ошибка создания файла!\n");
     }
 }
 
-// Проверка пароля через попытку загрузки данных
-int checkPassword(const char* password) {
-    unsigned char test_key[32];
-    DataStore test_store;
+// Загрузка с паролем
+int loadWithPassword(const char* password) {
+    printf("Попытка загрузки с паролем...\n");
     
+    unsigned char test_key[32];
     generateKey(password, test_key);
     
-    // Пробуем загрузить данные с этим ключом
+    DataStore test_store;
     if (loadAppData("data/vault.dat", &test_store, test_key)) {
-        // Если загрузка успешна - пароль верный
+        printf("✓ Данные загружены успешно! Записей: %d\n", test_store.count);
+        memcpy(&data_store, &test_store, sizeof(DataStore));
+        memcpy(master_key, test_key, 32);
         return 1;
     }
     
+    printf("✗ Ошибка загрузки данных!\n");
     return 0;
 }
 
@@ -94,8 +87,8 @@ void addNewEntry() {
     char title[MAX_TITLE_SIZE];
     char data[MAX_DATA_SIZE];
     
-    printf("\n=== Добавление новой записи ===\n");
-    printf("Введите название записи: ");
+    printf("\n=== Добавление записи ===\n");
+    printf("Введите название: ");
     safeInput(title, sizeof(title));
     
     printf("Введите данные: ");
@@ -103,126 +96,53 @@ void addNewEntry() {
     
     int id = addEntry(&data_store, title, data);
     if (id > 0) {
-        printf("Запись успешно добавлена (ID: %d)\n", id);
+        printf("Запись добавлена (ID: %d)\n", id);
         
-        // НЕМЕДЛЕННО сохраняем данные
+        // СОХРАНЯЕМ СРАЗУ
         if (saveAppData("data/vault.dat", &data_store, master_key)) {
-            printf(" Данные сохранены на диск\n");
-        } else {
-            printf(" Ошибка сохранения данных!\n");
-        }
-    } else {
-        printf("Ошибка добавления записи\n");
-    }
-}
-
-void viewEntriesList() {
-    listEntries(&data_store);
-}
-
-void viewEntry() {
-    listEntries(&data_store);
-    
-    if (data_store.count > 0) {
-        int id;
-        printf("\nВведите ID записи для просмотра: ");
-        if (scanf("%d", &id) == 1) {
-            clearInputBuffer();
+            printf("✓ Данные сохранены!\n");
             
-            DataEntry* entry = findEntry(&data_store, id);
-            if (entry) {
-                printf("\n=== %s ===\n", entry->title);
-                printf("Данные: %s\n", entry->data);
-                
-                char time_buf[26];
-                struct tm* timeinfo = localtime(&entry->created_at);
-                strftime(time_buf, sizeof(time_buf), "%d.%m.%Y %H:%M:%S", timeinfo);
-                printf("Создано: %s\n", time_buf);
+            // ПРОВЕРЯЕМ, что сохранилось
+            DataStore verify_store;
+            if (loadAppData("data/vault.dat", &verify_store, master_key)) {
+                printf("✓ Проверка: загружено %d записей\n", verify_store.count);
             } else {
-                printf("Запись не найдена!\n");
+                printf("✗ Ошибка проверки!\n");
             }
         } else {
-            clearInputBuffer();
-            printf("Ошибка ввода!\n");
+            printf("✗ Ошибка сохранения!\n");
         }
     }
 }
 
-void deleteEntryMenu() {
+void showEntries() {
+    printf("\n=== Список записей ===\n");
     listEntries(&data_store);
+}
+
+// ИЗМЕНИЛ НАЗВАНИЕ ФУНКЦИИ - было deleteEntry, стало deleteEntryMenu
+void deleteEntryMenu() {
+    showEntries();
     
     if (data_store.count > 0) {
         int id;
-        printf("\nВведите ID записи для удаления: ");
+        printf("Введите ID для удаления: ");
         if (scanf("%d", &id) == 1) {
             clearInputBuffer();
             
+            // ИСПРАВИЛ ВЫЗОВ ФУНКЦИИ
             if (deleteEntry(&data_store, id)) {
-                printf("Запись удалена!\n");
+                printf("Запись удалена\n");
                 
-                // НЕМЕДЛЕННО сохраняем данные
+                // СОХРАНЯЕМ
                 if (saveAppData("data/vault.dat", &data_store, master_key)) {
-                    printf(" Данные сохранены на диск\n");
-                } else {
-                    printf(" Ошибка сохранения данных!\n");
+                    printf("✓ Данные сохранены!\n");
                 }
             } else {
-                printf("Ошибка удаления!\n");
+                printf("Ошибка удаления записи\n");
             }
-        } else {
-            clearInputBuffer();
-            printf("Ошибка ввода!\n");
         }
     }
-}
-
-void changeMasterPassword() {
-    char new_password[100];
-    char confirm[100];
-    char old_password[100];
-    
-    printf("\n=== Смена мастер-пароля ===\n");
-    
-    printf("Введите текущий мастер-пароль: ");
-    safeInput(old_password, sizeof(old_password));
-    
-    if (!checkPassword(old_password)) {
-        printf("Неверный текущий пароль!\n");
-        return;
-    }
-    
-    printf("Введите новый мастер-пароль: ");
-    safeInput(new_password, sizeof(new_password));
-    
-    printf("Подтвердите новый мастер-пароль: ");
-    safeInput(confirm, sizeof(confirm));
-    
-    if (strcmp(new_password, confirm) != 0) {
-        printf("Ошибка: пароли не совпадают!\n");
-        return;
-    }
-    
-    // Сохраняем данные с новым паролем
-    unsigned char new_key[32];
-    generateKey(new_password, new_key);
-    
-    if (saveAppData("data/vault.dat", &data_store, new_key)) {
-        memcpy(master_key, new_key, 32);
-        printf("Мастер-пароль успешно изменен!\n");
-    } else {
-        printf("Ошибка сохранения нового пароля!\n");
-    }
-}
-
-void showMainMenu() {
-    printf("\n=== Secure Data Manager ===\n");
-    printf("1. Добавить новую запись\n");
-    printf("2. Просмотреть список записей\n");
-    printf("3. Просмотреть запись\n");
-    printf("4. Удалить запись\n");
-    printf("5. Сменить мастер-пароль\n");
-    printf("6. Выход\n");
-    printf("Выберите действие: ");
 }
 
 int main() {
@@ -231,74 +151,60 @@ int main() {
     
     printf("=== Secure Data Manager ===\n");
     
-    // Инициализируем хранилище
-    initDataStore(&data_store);
-    
-    if (dataFileExists()) {
-        // Файл существует - запрашиваем пароль
+    if (fileExists("data/vault.dat")) {
+        printf("Найден файл данных.\n");
+        
         char password[100];
         int attempts = 3;
-        int success = 0;
+        int loaded = 0;
         
-        while (attempts > 0 && !success) {
-            printf("Введите мастер-пароль: ");
+        while (attempts > 0 && !loaded) {
+            printf("Введите пароль: ");
             safeInput(password, sizeof(password));
             
-            if (checkPassword(password)) {
-                // Пароль верный - загружаем данные
-                generateKey(password, master_key);
-                if (loadAppData("data/vault.dat", &data_store, master_key)) {
-                    printf("✓ Авторизация успешна! Загружено записей: %d\n", data_store.count);
-                    success = 1;
-                    authenticated = 1;
-                } else {
-                    printf("✗ Ошибка загрузки данных!\n");
-                }
+            if (loadWithPassword(password)) {
+                loaded = 1;
             } else {
                 attempts--;
                 if (attempts > 0) {
-                    printf("✗ Неверный пароль. Осталось попыток: %d\n", attempts);
+                    printf("Осталось попыток: %d\n", attempts);
                 }
             }
         }
         
-        if (!success) {
-            printf("Доступ запрещен. Выход...\n");
+        if (!loaded) {
+            printf("Доступ запрещен.\n");
             return 1;
         }
     } else {
-        // Первый запуск - устанавливаем пароль
-        printf("Первоначальная настройка.\n");
-        if (!setupMasterPassword()) {
-            printf("Не удалось установить мастер-пароль. Выход...\n");
-            return 1;
-        }
+        printf("Файл данных не найден.\n");
+        setupPassword();
     }
     
-    // Основной цикл программы
+    // Главное меню
     int choice;
     do {
-        showMainMenu();
+        printf("\n1. Добавить запись\n");
+        printf("2. Показать записи\n");
+        printf("3. Удалить запись\n");
+        printf("4. Выход\n");
+        printf("Выбор: ");
+        
         if (scanf("%d", &choice) == 1) {
             clearInputBuffer();
             
             switch (choice) {
                 case 1: addNewEntry(); break;
-                case 2: viewEntriesList(); break;
-                case 3: viewEntry(); break;
-                case 4: deleteEntryMenu(); break;
-                case 5: changeMasterPassword(); break;
-                case 6: 
-                    printf("Выход...\n");
-                    break;
-                default:
-                    printf("Неверный выбор! Введите число от 1 до 6.\n");
+                case 2: showEntries(); break;
+                case 3: deleteEntryMenu(); break; // ИСПРАВИЛ ВЫЗОВ
+                case 4: printf("Выход\n"); break;
+                default: printf("Неверный выбор\n");
             }
         } else {
             clearInputBuffer();
-            printf("Ошибка ввода. Введите число от 1 до 6.\n");
+            printf("Ошибка ввода\n");
         }
-    } while (choice != 6);
+    } while (choice != 4);
     
     return 0;
 }
